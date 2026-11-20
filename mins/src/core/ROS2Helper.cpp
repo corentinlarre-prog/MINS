@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <cstdlib>
 #include "ROS2Helper.h"
 #include "update/lidar/PointCloud2Convert.h"
 #include "options/OptionsCamera.h"
@@ -116,6 +117,10 @@ ov_core::ImuData ROS2Helper::Imu2Data(const sensor_msgs::msg::Imu::SharedPtr msg
   ov_core::ImuData message;
   message.timestamp = rclcpp::Time(msg->header.stamp).seconds();
   message.wm << msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z;
+  // Optional gyro scale factor read from the environment variable MINS_GYRO_SCALE (default 1 = original behaviour).
+  // The D455 gyro reads about 0.75 % low in yaw; MINS does not estimate a gyro scale, so it can be given here (Technical Document, D455 chapter).
+  static const double gyro_scale = getenv("MINS_GYRO_SCALE") ? atof(getenv("MINS_GYRO_SCALE")) : 1.0;
+  message.wm *= gyro_scale;
   message.am << msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z;
   return message;
 }
