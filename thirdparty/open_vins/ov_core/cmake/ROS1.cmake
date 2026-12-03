@@ -29,11 +29,16 @@ include_directories(
 )
 
 # Set link libraries used by all binaries
+# Local build fix: ${OpenCV_LIBRARIES} now holds only the components really
+# used by this code (see the COMPONENTS list in the parent CMakeLists.txt),
+# so dnn/objdetect are not linked (they are missing from some OpenCV 4.2
+# installs, see the comment in CMakeLists.txt).
 list(APPEND thirdparty_libraries
         ${OpenCV_LIBRARIES}
         ${catkin_LIBRARIES}
         Eigen3::Eigen
 )
+list(REMOVE_DUPLICATES thirdparty_libraries)
 
 ##################################################
 # Make the core library

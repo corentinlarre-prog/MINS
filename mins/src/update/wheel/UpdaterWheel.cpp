@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <string>
 /*
  * MINS: Efficient and Robust Multisensor-aided Inertial Navigation System
  * Copyright (C) 2023 Woosik Lee
@@ -138,6 +140,27 @@ bool UpdaterWheel::update(double time0, double time1) {
   } else {
     if (Chi->Chi2Check(state, x_order, H, res, Cov_2D))
       StateHelper::EKFUpdate(state, x_order, H, res, Cov_2D, "WHEEL");
+  }
+
+  // RoboMaster: phi estimated while driving (wheel do_calib_ext).
+  // MINS_WHEEL_CALIB_RW=<deg per square root of metre>: wheel/IMU phi (pitch) and roll may change slowly with distance
+  //   (random walk: variance += RW^2 x distance driven); not set or 0: constant, original behaviour.
+  // MINS_WHEEL_CALIB_LOG=<file>: writes time, phi, sigma(phi), roll, yaw (degrees) at each update.
+  if (state->op->wheel->do_calib_ext) {
+    static const double rw = getenv("MINS_WHEEL_CALIB_RW") ? atof(getenv("MINS_WHEEL_CALIB_RW")) * M_PI / 180.0 : 0.0;
+    int id = state->wheel_extrinsic->id();
+    if (rw > 0) {
+      double dq = rw * rw * p_3D.norm();
+      state->cov(id, id) += dq;
+      state->cov(id + 1, id + 1) += dq;
+    }
+    static FILE *flog = getenv("MINS_WHEEL_CALIB_LOG") ? fopen(getenv("MINS_WHEEL_CALIB_LOG"), "w") : nullptr;
+    if (flog) {
+      Matrix3d r = state->wheel_extrinsic->Rot().transpose(); // R_OtoI
+      const double d = 180.0 / M_PI;
+      fprintf(flog, "%.3f %.4f %.4f %.4f %.4f\n", time1, d * atan2(r(0, 2), r(2, 2)), d * sqrt(state->cov(id + 1, id + 1)), d * atan2(-r(1, 2), r(2, 2)), d * atan2(r(1, 0), r(0, 0)));
+      fflush(flog);
+    }
   }
 
   // record last updated time and return success
@@ -402,6 +425,12 @@ void UpdaterWheel::compute_linear_system_3D(MatrixXd &H, VectorXd &res, double t
   H.block(0, 0, 6, 12) = H_poses;
   if (state->op->wheel->do_calib_ext) {
     H.block(0, H_count, 6, 6) = H_ext;
+    // RoboMaster: MINS_WHEEL_CALIB_ROT_ONLY=1: phi is corrected ONLY by the rotation (axis of the turns seen by the gyro),
+    // not by the displacement: sudden accelerations and shocks (saturated accelerometer) biased phi by 0.8 deg.
+    // Not set: original behaviour. (Approximation: the displacement then ignores the uncertainty of phi.)
+    static const bool rot_only = (getenv("MINS_WHEEL_CALIB_ROT_ONLY") != nullptr && std::string(getenv("MINS_WHEEL_CALIB_ROT_ONLY")) == "1");
+    if (rot_only)
+      H.block(3, H_count, 3, 3).setZero();
     H_count += 6;
   }
   if (state->op->wheel->do_calib_dt) {
@@ -641,6 +670,49 @@ void UpdaterWheel::preintegration_2D(double dt, WheelData data1, WheelData data2
   y_2D = y_next;
 }
 
+// RoboMaster (wheels adapted to the floor type detected by the camera): MINS_WHEEL_FLOOR_FILE=<file> (lines "tile <t_start> <t_end>", epoch time,
+// written by the floor detector detect_floor4.py of the project repository; outside these intervals = CARPET). On carpet only:
+//   MINS_WHEEL_CARPET_SCALE=<k> multiplies the speeds measured by the wheels (forward and sideways): the encoders count ~1 % short on carpet;
+//   MINS_WHEEL_CARPET_X=<f> multiplies the noise of the wheel speed (forward noise_v and sideways): MINS trusts the wheel distances less;
+//   MINS_WHEEL_CARPET_DPHI=<degrees> adds this angle to the wheel pitch (phi of T_imu_wheel): without camera, MINS settles on a pitch
+//   ~0.3 deg larger on carpet than on tiles (the robot leans slightly differently on each floor) -> the height drifts if phi is unique.
+//   MINS_WHEEL_CARPET_LAT=<k> multiplies the SIDEWAYS (mecanum) speed only: the encoders count sideways moves ~12 % too long on carpet
+//   but right on tiles -> k = 0.88 on carpet, 1 on tiles.
+// Variables not set: original behaviour.
+#include <fstream>
+#include <sstream>
+static bool wheel_on_carpet(double t, double &scale, double &noise_x, double &dphi, double &lat_k) {
+  static bool loaded = false, active = false;
+  static double k = 1.0, f = 1.0, dp = 0.0, kl = 1.0;
+  static std::vector<std::pair<double, double>> tiles;
+  if (!loaded) {
+    loaded = true;
+    const char *file = getenv("MINS_WHEEL_FLOOR_FILE");
+    if (file != nullptr) {
+      active = true;
+      if (getenv("MINS_WHEEL_CARPET_SCALE") != nullptr) k = atof(getenv("MINS_WHEEL_CARPET_SCALE"));
+      if (getenv("MINS_WHEEL_CARPET_X") != nullptr) f = atof(getenv("MINS_WHEEL_CARPET_X"));
+      if (getenv("MINS_WHEEL_CARPET_DPHI") != nullptr) dp = atof(getenv("MINS_WHEEL_CARPET_DPHI")) * M_PI / 180.0;
+      if (getenv("MINS_WHEEL_CARPET_LAT") != nullptr) kl = atof(getenv("MINS_WHEEL_CARPET_LAT"));
+      std::ifstream in(file);
+      std::string line;
+      while (std::getline(in, line)) {
+        std::istringstream ss(line);
+        std::string kind;
+        double a, b;
+        if (ss >> kind >> a >> b && kind == "tile") tiles.push_back({a, b});
+      }
+      PRINT4("[WHEEL-FLOOR] %d tile intervals; on carpet: speed x %.4f, noise x %.2f, pitch %+.2f deg, sideways x %.3f\n", (int)tiles.size(), k, f, dp * 180.0 / M_PI, kl);
+    }
+  }
+  scale = 1.0; noise_x = 1.0; dphi = 0.0; lat_k = 1.0;
+  if (!active) return false;
+  for (const auto &iv : tiles)
+    if (t >= iv.first && t <= iv.second) return false;
+  scale = k; noise_x = f; dphi = dp; lat_k = kl;
+  return true;
+}
+
 void UpdaterWheel::preintegration_3D(double dt, WheelData data1, WheelData data2) {
 
   // load intrinsic values
@@ -668,6 +740,32 @@ void UpdaterWheel::preintegration_3D(double dt, WheelData data1, WheelData data2
   } else {
     PRINT4("Wrong wheel type selected!");
     exit(EXIT_FAILURE);
+  }
+
+  // mecanum: MINS_WHEEL_LATERAL=1 -> the sideways speed of the wheel frame (m3, 5th JointState value, m/s, +y left) replaces
+  // the 0 of the original model (which forbids sideways motion: a mecanum sideways move then contradicts the IMU). The measurement keeps the
+  // same noise on that axis (noise_p), unless MINS_WHEEL_LAT_NOISE=<m/s> is given. Default (variable absent): original model unchanged.
+  static const bool lateral = (getenv("MINS_WHEEL_LATERAL") != nullptr && std::string(getenv("MINS_WHEEL_LATERAL")) == "1");
+  // MINS_WHEEL_LAT_SCALE=<k> multiplies that sideways speed (default 1.0). The encoders see each 3.64 m sideways leg as ~4.1 m on
+  // carpet (rollers slipping) -> k ~ 0.88.
+  static const double lat_scale = (getenv("MINS_WHEEL_LAT_SCALE") != nullptr) ? atof(getenv("MINS_WHEEL_LAT_SCALE")) : 1.0;
+  if (lateral) {
+    v_hat1(1) = lat_scale * data1.m3;
+    v_hat2(1) = lat_scale * data2.m3;
+  }
+  // wheels adapted to the floor (see wheel_on_carpet above)
+  double floor_k = 1.0, floor_f = 1.0, floor_dphi = 0.0, floor_lat = 1.0;
+  wheel_on_carpet(data1.time, floor_k, floor_f, floor_dphi, floor_lat);
+  v_hat1 *= floor_k;
+  v_hat2 *= floor_k;
+  v_hat1(1) *= floor_lat;
+  v_hat2(1) *= floor_lat;
+  if (floor_dphi != 0.0) {
+    // wheel-frame velocity rotated by dphi about y: R_OtoI * Ry(dphi) * v = Ry(phi + dphi) * v (same convention as T_imu_wheel)
+    Matrix3d Ry;
+    Ry << cos(floor_dphi), 0, sin(floor_dphi), 0, 1, 0, -sin(floor_dphi), 0, cos(floor_dphi);
+    v_hat1 = Ry * v_hat1;
+    v_hat2 = Ry * v_hat2;
   }
 
   // =========================================================
@@ -760,6 +858,25 @@ void UpdaterWheel::preintegration_3D(double dt, WheelData data1, WheelData data2
   Phi_ns.block(0, 0, 3, 3) = dt * Matrix3d::Identity();
   Phi_ns.block(3, 3, 3, 3) = R_3D.transpose() * dt;
 
+  // MINS_WHEEL_YAWFIX=1 -> swaps the noises of indices 0 (roll) and 2 (yaw) of the rotation part: in the original code,
+  // the wheel turn rate (z axis, index 2) gets noise_p (planar constraint) and roll (index 0) gets noise_w, whereas in 2D yaw
+  // gets noise_w. Default (variable not set): original behaviour unchanged.
+  static const bool yaw_fix = (getenv("MINS_WHEEL_YAWFIX") != nullptr && std::string(getenv("MINS_WHEEL_YAWFIX")) == "1");
+  if (yaw_fix) {
+    double q0 = Q(0, 0);
+    Q(0, 0) = Q(2, 2);
+    Q(2, 2) = q0;
+  }
+  // mecanum: noise of the sideways speed when it is measured (index 4 = y of the linear velocity)
+  static const double lat_noise = (getenv("MINS_WHEEL_LAT_NOISE") != nullptr) ? atof(getenv("MINS_WHEEL_LAT_NOISE")) : -1.0;
+  if (lateral && lat_noise > 0)
+    Q(4, 4) = pow(lat_noise, 2) / dt;
+  // less trust in the wheel speed on carpet (variance x f^2, forward = index 3, sideways = index 4)
+  if (floor_f != 1.0) {
+    Q(3, 3) *= floor_f * floor_f;
+    if (lateral) Q(4, 4) *= floor_f * floor_f;
+  }
+
   // integrate noise covarinace
   Cov_3D = Phi_tr * Cov_3D * Phi_tr.transpose() + Phi_ns * Q * Phi_ns.transpose();
   Cov_3D = 0.5 * (Cov_3D + Cov_3D.transpose());
@@ -808,5 +925,6 @@ WheelData UpdaterWheel::interpolate_data(const WheelData data1, const WheelData 
   data.time = timestamp;
   data.m1 = (1 - lambda) * data1.m1 + lambda * data2.m1;
   data.m2 = (1 - lambda) * data1.m2 + lambda * data2.m2;
+  data.m3 = (1 - lambda) * data1.m3 + lambda * data2.m3;
   return data;
 }

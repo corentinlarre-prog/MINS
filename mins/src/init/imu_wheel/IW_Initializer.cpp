@@ -27,8 +27,20 @@
 #include "utils/colors.h"
 #include "utils/sensor_data.h"
 
+#include <cstdlib>
+#include <string>
 using namespace mins;
 using namespace ov_core;
+
+// RoboMaster: MINS_INIT_WHEEL_LEVEL=1 -> at start-up the WHEEL PLANE is set level (instead of the IMU).
+// Why: with imu_gravity_aligned, MINS sets the IMU exactly level, but the profile declares the wheels tilted by phi from the IMU
+// (T_imu_wheel): on the first straight line MINS believes the robot is on a slope of phi (z goes down ~2 deg) and only corrects at the first turn
+// (a heading change makes pitch and accelerometer bias separable). Here the gravity seen by the IMU at start = R_OtoI * g:
+// the wheels are level, and the gap with the accelerometer at rest goes into the bias (ba). Variable not set: original behaviour.
+static bool init_wheel_level() {
+  static const bool on = (getenv("MINS_INIT_WHEEL_LEVEL") != nullptr && std::string(getenv("MINS_INIT_WHEEL_LEVEL")) == "1");
+  return on;
+}
 
 IW_Initializer::IW_Initializer(shared_ptr<IW_Initializer::IW_Initializer_Options> op, shared_ptr<Propagator> imu_pp, shared_ptr<UpdaterWheel> wheel_up)
     : op(op), imu_pp(imu_pp), wheel_up(wheel_up) {
@@ -208,6 +220,8 @@ Vector3d IW_Initializer::init_vI_from_wheel(pair<double, VectorXd> wheel_data) {
 Vector3d IW_Initializer::init_gI_simple(Vector3d bg, Vector3d v_I0inI0, vector<ImuData> &imu_data, vector<pair<double, VectorXd>> &wheel_data) {
 
   if (op->imu_gravity_aligned) {
+    if (init_wheel_level())
+      return R_OtoI * op->gravity;
     return op->gravity;
   }
 
@@ -280,7 +294,7 @@ Vector3d IW_Initializer::init_gI_simple(Vector3d bg, Vector3d v_I0inI0, vector<I
 bool IW_Initializer::init_gI_dongsi(Vector3d bg, Vector3d v_I0inI0, vector<ImuData> &imu_data, vector<pair<double, VectorXd>> &wheel_data, Vector3d &gravity_inI0) {
 
   if (op->imu_gravity_aligned) {
-    gravity_inI0 = op->gravity;
+    gravity_inI0 = init_wheel_level() ? Vector3d(R_OtoI * op->gravity) : Vector3d(op->gravity);
     return true;
   }
   //==============================================================================

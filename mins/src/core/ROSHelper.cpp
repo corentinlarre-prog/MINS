@@ -26,6 +26,7 @@
  */
 
 #include "ROSHelper.h"
+#include <cstdlib>
 #include "update/lidar/PointCloud2Convert.h"
 #include "options/OptionsCamera.h"
 #include "update/lidar/PointCloud.h"
@@ -113,6 +114,10 @@ ov_core::ImuData ROSHelper::Imu2Data(const Imu::ConstPtr &msg) {
   ov_core::ImuData message;
   message.timestamp = msg->header.stamp.toSec();
   message.wm << msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z;
+  // Optional gyro scale factor read from the environment variable MINS_GYRO_SCALE (default 1 = original behaviour).
+  // The D455 gyro reads about 0.75 % low in yaw; MINS does not estimate a gyro scale, so it can be given here (Technical Document, D455 chapter).
+  static const double gyro_scale = getenv("MINS_GYRO_SCALE") ? atof(getenv("MINS_GYRO_SCALE")) : 1.0;
+  message.wm *= gyro_scale;
   message.am << msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z;
   return message;
 }
@@ -179,6 +184,9 @@ WheelData ROSHelper::JointState2Data(const JointStateConstPtr &msg) {
   data.time = msg->header.stamp.toSec();
   data.m1 = msg->velocity.at(0); // front_left_wheel_joint velocity
   data.m2 = msg->velocity.at(1); // front_right_wheel_joint velocity
+  // mecanum: optional 5th value = sideways speed (m/s, +y left), used only with MINS_WHEEL_LATERAL=1
+  if (msg->velocity.size() >= 5)
+    data.m3 = msg->velocity.at(4);
   return data;
 }
 

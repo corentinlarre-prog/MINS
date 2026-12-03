@@ -1,3 +1,4 @@
+#include <cstdlib>
 /*
  * MINS: Efficient and Robust Multisensor-aided Inertial Navigation System
  * Copyright (C) 2023 Woosik Lee
@@ -370,6 +371,10 @@ void State::set_state_covariance(int &current_id) {
     if (op->wheel->do_calib_ext) {
       cov.block(wheel_extrinsic->id(), wheel_extrinsic->id(), 3, 3) = op->wheel->init_cov_ex_o * I3;
       cov.block(wheel_extrinsic->id() + 3, wheel_extrinsic->id() + 3, 3, 3) = op->wheel->init_cov_ex_p * I3;
+      // RoboMaster: MINS_WHEEL_CALIB_YAW_COV=<variance rad^2>: separate initial variance of the wheel/IMU YAW (3rd axis, wheel frame);
+      // very small (1e-10) = yaw locked: it wandered from -1.4 to +1.2 deg without being observable. Variable not set: original behaviour.
+      if (getenv("MINS_WHEEL_CALIB_YAW_COV"))
+        cov(wheel_extrinsic->id() + 2, wheel_extrinsic->id() + 2) = atof(getenv("MINS_WHEEL_CALIB_YAW_COV"));
     }
     if (op->wheel->do_calib_int) {
       cov.block(wheel_intrinsic->id(), wheel_intrinsic->id(), 2, 2) = op->wheel->init_cov_in_r * Matrix2d::Identity();

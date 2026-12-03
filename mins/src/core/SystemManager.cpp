@@ -599,7 +599,7 @@ void SystemManager::print_status() {
     if (w_op->do_calib_int) {
       VectorXd i = state->wheel_intrinsic->value();
       VectorXd I = w_op->intrinsics;
-      PRINT2("  intrinsics: [%6.3f,%6.3f,%6.3f]  <=  [%6.3f,%6.3f,%6.3f]\n", i(0), i(1), i(2), I(0), I(1), I(2));
+      PRINT2("  intrinsics: [%8.5f,%8.5f,%8.5f]  <=  [%8.5f,%8.5f,%8.5f]\n", i(0), i(1), i(2), I(0), I(1), I(2));  // 5 decimals (the final value is never printed when MINS crashes at exit with compressed images in the bag)
     }
   }
   PRINT2("\n");

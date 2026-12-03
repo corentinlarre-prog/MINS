@@ -200,6 +200,9 @@ WheelData ROS2Helper::JointState2Data(const sensor_msgs::msg::JointState::Shared
   data.time = rclcpp::Time(msg->header.stamp).seconds();
   data.m1 = msg->velocity.at(0); // front_left_wheel_joint velocity
   data.m2 = msg->velocity.at(1); // front_right_wheel_joint velocity
+  // mecanum: optional 5th value = sideways speed (m/s, +y left), used only with MINS_WHEEL_LATERAL=1
+  if (msg->velocity.size() >= 5)
+    data.m3 = msg->velocity.at(4);
   return data;
 }
 

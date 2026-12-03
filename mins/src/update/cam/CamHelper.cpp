@@ -45,6 +45,41 @@ using namespace mins;
 using namespace ov_type;
 using namespace ov_core;
 
+// RoboMaster (floor type detected by the camera): MINS_CAM_FLOOR_FILE=<file> (lines "tile <t_start> <t_end>", epoch time,
+// written by the floor detector) and MINS_CAM_TILE_X=<factor>: during the TILE intervals, the camera pixel noise (sigma_pix)
+// is multiplied by this factor -> MINS trusts the camera LESS on tiles without switching it off (it keeps its tracked points).
+// Variables not set: original behaviour.
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+static double floor_sigma_factor(double t) {
+  static bool loaded = false;
+  static double factor = 1.0;
+  static std::vector<std::pair<double, double>> tiles;
+  if (!loaded) {
+    loaded = true;
+    const char *f = getenv("MINS_CAM_FLOOR_FILE");
+    const char *x = getenv("MINS_CAM_TILE_X");
+    if (f != nullptr && x != nullptr) {
+      factor = atof(x);
+      std::ifstream in(f);
+      std::string line;
+      while (std::getline(in, line)) {
+        std::istringstream ss(line);
+        std::string kind;
+        double a, b;
+        if (ss >> kind >> a >> b && kind == "tile")
+          tiles.push_back({a, b});
+      }
+      PRINT4("[CAM-FLOOR] %d tile intervals, sigma_pix x %.2f on tiles\n", (int)tiles.size(), factor);
+    }
+  }
+  for (const auto &iv : tiles)
+    if (t >= iv.first && t <= iv.second)
+      return factor;
+  return 1.0;
+}
+
 MatrixXd CamHelper::get_feature_jacobian_representation(CamFeature &feature) {
   MatrixXd H_f;
   H_f.resize(3, 3);
@@ -236,7 +271,7 @@ CamLinSys CamHelper::get_feature_jacobian_full(shared_ptr<State> state, CamFeatu
       // Find the LLT of R inverse so that we can efficiently whiten the noise
       //=========================================================================
       // default covariance
-      Eigen::MatrixXd R = pow(state->op->cam->sigma_pix, 2) * Matrix2d::Identity();
+      Eigen::MatrixXd R = pow(state->op->cam->sigma_pix * floor_sigma_factor(tm), 2) * Matrix2d::Identity();
       // append interpolated covariance
       if (!state->have_clone(tm + dt)) {
         if (state->op->use_pol_cov) {

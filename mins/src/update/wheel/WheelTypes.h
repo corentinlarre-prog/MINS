@@ -42,6 +42,10 @@ struct WheelData {
   /// Sensor reading 2 (right wheel reading or linear velocity)
   double m2 = 0;
 
+  /// mecanum: sideways linear velocity of the wheel odometry frame (m/s, +y = left), read from the 5th JointState velocity
+  /// if present. Used only by the 3D wheel models when MINS_WHEEL_LATERAL=1; otherwise ignored (original model, no sideways speed).
+  double m3 = 0;
+
   /// Sort function to allow for using of STL containers
   bool operator<(const WheelData &other) const { return time < other.time; }
 };
