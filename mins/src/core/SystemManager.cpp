@@ -403,6 +403,23 @@ void SystemManager::print_status() {
   if (!state->closest_older_clone_time(state->newest_clone_time(), second_newest))
     return;
 
+  // RoboMaster: MINS_CAM_EXT_LOG=<file>: when the camera-IMU orientation is estimated online (do_calib_ext),
+  //   writes at each clone: time, camera number, R_ItoC (9 values, row by row), p_IinC (3 values); variable not set = nothing written.
+  if (state->op->cam->enabled && state->op->cam->do_calib_ext) {
+    static FILE *fext = getenv("MINS_CAM_EXT_LOG") ? fopen(getenv("MINS_CAM_EXT_LOG"), "w") : nullptr;
+    if (fext) {
+      for (auto &c : state->cam_extrinsic) {
+        Eigen::Matrix3d R = c.second->Rot();
+        Eigen::Vector3d p = c.second->pos();
+        fprintf(fext, "%.3f %d", state->time, (int)c.first);
+        for (int i = 0; i < 3; i++)
+          for (int j = 0; j < 3; j++) fprintf(fext, " %.8f", R(i, j));
+        fprintf(fext, " %.6f %.6f %.6f\n", p(0), p(1), p(2));
+      }
+      fflush(fext);
+    }
+  }
+
   // print Chi results of the updates
   if (state->op->cam->enabled) {
     for (int cam_id = 0; cam_id < state->op->cam->max_n; cam_id++)

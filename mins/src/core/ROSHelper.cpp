@@ -27,6 +27,8 @@
 
 #include "ROSHelper.h"
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include "update/lidar/PointCloud2Convert.h"
 #include "options/OptionsCamera.h"
 #include "update/lidar/PointCloud.h"
@@ -118,6 +120,40 @@ ov_core::ImuData ROSHelper::Imu2Data(const Imu::ConstPtr &msg) {
   // The D455 gyro reads about 0.75 % low in yaw; MINS does not estimate a gyro scale, so it can be given here (Technical Document, D455 chapter).
   static const double gyro_scale = getenv("MINS_GYRO_SCALE") ? atof(getenv("MINS_GYRO_SCALE")) : 1.0;
   message.wm *= gyro_scale;
+  // RoboMaster: time-varying gyro bias read from the file MINS_GYRO_BIAS_FILE (variable not set = original behaviour).
+  // Lines "t_abs bx by bz" (s, rad/s, raw IMU frame, after the scale); linear interpolation, constant value outside the time range.
+  // Purpose: replay a bag with the bias measured again at each stop (couloir10: 0.00158 -> 0.00140 -> 0.00114 rad/s) without rewriting the bag.
+  static std::vector<std::pair<double, Eigen::Vector3d>> gyro_bias_tab = []() {
+    std::vector<std::pair<double, Eigen::Vector3d>> tab;
+    const char *f = getenv("MINS_GYRO_BIAS_FILE");
+    if (f) {
+      std::ifstream in(f);
+      std::string line;
+      while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream ss(line);
+        double t, x, y, z;
+        if (ss >> t >> x >> y >> z) tab.emplace_back(t, Eigen::Vector3d(x, y, z));
+      }
+      printf("MINS_GYRO_BIAS_FILE %s : %d points\n", f, (int)tab.size());
+    }
+    return tab;
+  }();
+  if (!gyro_bias_tab.empty()) {
+    const double t = message.timestamp;
+    Eigen::Vector3d b = gyro_bias_tab.front().second;
+    if (t >= gyro_bias_tab.back().first) b = gyro_bias_tab.back().second;
+    else
+      for (size_t i = 1; i < gyro_bias_tab.size(); i++)
+        if (t < gyro_bias_tab[i].first) {
+          if (t > gyro_bias_tab[i - 1].first) {
+            double a = (t - gyro_bias_tab[i - 1].first) / (gyro_bias_tab[i].first - gyro_bias_tab[i - 1].first);
+            b = (1 - a) * gyro_bias_tab[i - 1].second + a * gyro_bias_tab[i].second;
+          }
+          break;
+        }
+    message.wm -= b;
+  }
   message.am << msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z;
   return message;
 }

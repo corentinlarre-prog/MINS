@@ -63,12 +63,20 @@ int main(int argc, char **argv) {
   options.automatically_declare_parameters_from_overrides(true);
   auto node = std::make_shared<rclcpp::Node>("mins_subscribe", options);
   node->get_parameter<std::string>("config_path", config_path);
+#elif ROS_AVAILABLE == 1
+  // RoboMaster (test of MINS running live on the Pi): ROS 1 part restored, taken unchanged from the version before
+  // "Port to ros2" (commit 931a8d9). Without it, under ROS 1 the program read the config and exited at once (no node, no subscriber).
+  ros::init(argc, argv, "mins_subscribe");
+  auto nh = make_shared<ros::NodeHandle>("~");
+  nh->param<string>("config_path", config_path, config_path);
 #endif
   std::cout << "Loading config from path: " << config_path << std::endl;
   // Load the config
   auto parser = make_shared<ov_core::YamlParser>(config_path);
 #if ROS_AVAILABLE == 2
   parser->set_node(node);
+#elif ROS_AVAILABLE == 1
+  parser->set_node_handler(nh);
 #endif
   shared_ptr<Options> op = make_shared<Options>();
   op->load_print(parser);
@@ -79,6 +87,9 @@ int main(int argc, char **argv) {
 #if ROS_AVAILABLE == 2
   shared_ptr<ROS2Publisher> pub = make_shared<ROS2Publisher>(node, sys, op);
   shared_ptr<ROS2Subscriber> sub = make_shared<ROS2Subscriber>(node, sys, pub);
+#elif ROS_AVAILABLE == 1
+  shared_ptr<ROSPublisher> pub = make_shared<ROSPublisher>(nh, sys, op);
+  shared_ptr<ROSSubscriber> sub = make_shared<ROSSubscriber>(nh, sys, pub);
 #endif
 
   // Ensure we read in all parameters required
@@ -93,6 +104,8 @@ int main(int argc, char **argv) {
   executor.add_node(node);
   executor.spin();
   // Spin off to ROS
+#elif ROS_AVAILABLE == 1
+  ros::spin();
 #endif
 
   // Final visualization
@@ -102,6 +115,8 @@ int main(int argc, char **argv) {
 
 #if ROS_AVAILABLE == 2
   rclcpp::shutdown();
+#elif ROS_AVAILABLE == 1
+  ros::shutdown();
 #endif
   // Done!
   return EXIT_SUCCESS;

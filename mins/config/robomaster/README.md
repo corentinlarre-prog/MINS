@@ -45,6 +45,12 @@ Every option is an environment variable read once by MINS. **If the variable is 
 | `MINS_WHEEL_CALIB_RW=<deg/sqrt(m)>`, `MINS_WHEEL_CALIB_LOG=<file>`, `MINS_WHEEL_CALIB_ROT_ONLY=1` | `update/wheel/UpdaterWheel.cpp` | online wheel/IMU tilt (phi): random walk with distance, log of phi, correction by rotation only |
 | `MINS_WHEEL_CALIB_YAW_COV=<rad^2>` | `state/State.cpp` | separate initial variance of the wheel/IMU yaw (1e-10 = locked) |
 | `MINS_WHEEL_YAWFIX=1` | `update/wheel/UpdaterWheel.cpp` | swaps the roll and yaw noises of the 3D wheel model (tested, not kept) |
+| `MINS_GYRO_BIAS_FILE=<file>` | `core/ROSHelper.cpp` | time-varying gyro bias subtracted from the gyro readings: lines `t_abs bx by bz` (s, rad/s, raw IMU frame, after `MINS_GYRO_SCALE`), linear interpolation, constant outside the time range (replay with the bias measured again at each stop) |
+| `MINS_CAM_EXT_LOG=<file>` | `core/SystemManager.cpp` | when the camera-IMU orientation is estimated online (`do_calib_ext: true`), writes at each clone: time, camera number, `R_ItoC` (9 values, row by row), `p_IinC` (3 values) |
+
+Live use under ROS 1: the `subscribe` entry point (`run_subscribe.cpp`, `rosrun mins subscribe <config.yaml>`) has its ROS 1 part back
+(`ros::init`, node handle, `ROSPublisher` / `ROSSubscriber`, `ros::spin`), taken unchanged from the version before upstream "Port to ros2"; without it the
+program read the config and exited at once under ROS 1. It was used to run MINS live on the Pi while a bag plays at real speed.
 
 Other changes: wheel intrinsics printed with 5 decimals (`core/SystemManager.cpp`); `thirdparty/open_vins/ov_core`: OpenCV components listed explicitly and ArUco off (build fix).
 The replay script `d455_replay.py` of the project repository sets these variables; the values used for each result are given in the Technical Document.
