@@ -154,6 +154,14 @@ void ROSPublisher::publish_imu() {
   if (!sys->state->initialized)
     return;
 
+  // RoboMaster (faster MINS live): MINS_PUB_IMU_EVERY=<N>: odometry and TF frames are published
+  // for one IMU message out of N only (400/s -> 400/N per second); the estimate is not touched (only what is published).
+  // Not set or 1 = original behaviour (every IMU message).
+  static const int pub_every = getenv("MINS_PUB_IMU_EVERY") ? std::max(1, atoi(getenv("MINS_PUB_IMU_EVERY"))) : 1;
+  static long pub_count = 0;
+  if (pub_count++ % pub_every != 0)
+    return;
+
   // Our odometry message
   Matrix<double, 13, 1> odom;
   odom.block(0, 0, 4, 1) = sys->state->imu->quat();

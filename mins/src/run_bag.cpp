@@ -55,6 +55,8 @@
 #include <sensor_msgs/Image.h>
 #include <sensor_msgs/Imu.h>
 #include <sensor_msgs/JointState.h>
+#include <std_msgs/Header.h>
+#include "update/wheel/UpdaterWheel.h"
 #include <sensor_msgs/NavSatFix.h>
 
 using namespace std;
@@ -336,6 +338,20 @@ void system_setup(int argc, char **argv) {
   if (!parser->successful()) {
     PRINT4(RED "unable to parse all parameters, please fix\n" RESET);
     exit(EXIT_FAILURE);
+  }
+
+  // RoboMaster: MINS_WHEEL_FLOOR_BAG=<bag>: floor decisions recorded from d455/floor_node.py (topic /d455/floor,
+  // std_msgs/Header); loaded at once, but UpdaterWheel only uses for time t the last decision with time <= t (= as live).
+  if (getenv("MINS_WHEEL_FLOOR_BAG") != nullptr) {
+    rosbag::Bag fb;
+    fb.open(getenv("MINS_WHEEL_FLOOR_BAG"), rosbag::bagmode::Read);
+    int nf = 0;
+    for (const rosbag::MessageInstance &m : rosbag::View(fb, rosbag::TopicQuery(std::vector<std::string>{"/d455/floor"}))) {
+      auto h = m.instantiate<std_msgs::Header>();
+      if (h != nullptr) { wheel_floor_live_push(h->stamp.toSec(), h->frame_id == "tile"); nf++; }
+    }
+    fb.close();
+    PRINT4("[BAG] %d floor decisions read from %s\n", nf, getenv("MINS_WHEEL_FLOOR_BAG"));
   }
 
   // Load rosbag here, and find messages we can play

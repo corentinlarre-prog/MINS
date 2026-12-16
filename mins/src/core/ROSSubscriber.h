@@ -29,6 +29,7 @@
 #define MINS_ROSSUBSCRIBER_H
 
 #include "ros/ros.h"
+#include <std_msgs/Header.h>
 #include "sensor_msgs/CompressedImage.h"
 #include "sensor_msgs/Image.h"
 #include "sensor_msgs/Imu.h"
@@ -57,6 +58,9 @@ public:
 
   /// Callback for Wheel
   void callback_wheel(const JointStateConstPtr &msg);
+
+  /// RoboMaster: floor detected live (d455/floor_node.py), see UpdaterWheel.cpp
+  void callback_floor(const std_msgs::HeaderConstPtr &msg);
 
   /// Callback for GNSS
   void callback_gnss(const NavSatFixConstPtr &msg, int gps_id);

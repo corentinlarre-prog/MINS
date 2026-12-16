@@ -244,5 +244,9 @@ private:
   /// State
   std::shared_ptr<State> state;
 };
+// RoboMaster (floor detected LIVE): carpet / tile decision received during the run
+// (d455/floor_node.py, topic std_msgs/Header: stamp = time of the image, frame_id = "tile" or "carpet").
+// Called by ROSSubscriber (subscribe mode, MINS_WHEEL_FLOOR_TOPIC) or run_bag (MINS_WHEEL_FLOOR_BAG). See UpdaterWheel.cpp, wheel_on_carpet().
+void wheel_floor_live_push(double t, bool tile);
 } // namespace mins
 #endif // MINS_UPDATERWHEEL_H

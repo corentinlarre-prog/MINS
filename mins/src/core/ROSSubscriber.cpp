@@ -38,6 +38,7 @@
 #include "state/State.h"
 #include "update/gps/GPSTypes.h"
 #include "update/wheel/WheelTypes.h"
+#include "update/wheel/UpdaterWheel.h"
 #include "utils/Print_Logger.h"
 
 using namespace std;
@@ -86,6 +87,12 @@ ROSSubscriber::ROSSubscriber(std::shared_ptr<ros::NodeHandle> nh, std::shared_pt
   if (op->wheel->enabled) {
     subs.push_back(nh->subscribe(op->wheel->topic, 1000, &ROSSubscriber::callback_wheel, this));
     PRINT2("subscribing to wheel: %s\n", op->wheel->topic.c_str());
+  }
+
+  // RoboMaster: floor detected LIVE by the camera (d455/floor_node.py) -> wheel scale by floor
+  if (getenv("MINS_WHEEL_FLOOR_TOPIC") != nullptr) {
+    subs.push_back(nh->subscribe(std::string(getenv("MINS_WHEEL_FLOOR_TOPIC")), 100, &ROSSubscriber::callback_floor, this));
+    PRINT2("subscribing to floor: %s\n", getenv("MINS_WHEEL_FLOOR_TOPIC"));
   }
 
   // Create gps subscriber
@@ -168,6 +175,11 @@ void ROSSubscriber::callback_wheel(const JointStateConstPtr &msg) {
   WheelData data = ROSHelper::JointState2Data(msg);
   sys->feed_measurement_wheel(data);
   PRINT1(YELLOW "[SUB] Wheel measurement: %.3f|%.3f,%.3f\n" RESET, data.time, data.m1, data.m2);
+}
+
+void ROSSubscriber::callback_floor(const std_msgs::HeaderConstPtr &msg) {
+  wheel_floor_live_push(msg->stamp.toSec(), msg->frame_id == "tile");
+  PRINT1(YELLOW "[SUB] Floor: %.3f|%s\n" RESET, msg->stamp.toSec(), msg->frame_id.c_str());
 }
 
 void ROSSubscriber::callback_gnss(const NavSatFixConstPtr &msg, int gps_id) {

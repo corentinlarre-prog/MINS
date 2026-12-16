@@ -681,20 +681,29 @@ void UpdaterWheel::preintegration_2D(double dt, WheelData data1, WheelData data2
 // Variables not set: original behaviour.
 #include <fstream>
 #include <sstream>
+// RoboMaster (floor LIVE, for the autonomous mission): instead of the file made AFTER the run,
+//   MINS_WHEEL_FLOOR_TOPIC=<topic> (subscribe mode) or MINS_WHEEL_FLOOR_BAG=<small bag> (bag mode, replay): the decisions of
+//   d455/floor_node.py (time of the image, tile or carpet) are stored by time; for a wheel message at time t,
+//   the LAST decision with time <= t is used (nothing after t); before the first decision = carpet (as with the file).
+//   The carpet settings (MINS_WHEEL_CARPET_*) are the same as with the file.
+#include <map>
+static std::map<double, bool> g_floor_live;   // time -> true if tile
+void mins::wheel_floor_live_push(double t, bool tile) { g_floor_live[t] = tile; }
 static bool wheel_on_carpet(double t, double &scale, double &noise_x, double &dphi, double &lat_k) {
-  static bool loaded = false, active = false;
+  static bool loaded = false, active = false, live = false;
   static double k = 1.0, f = 1.0, dp = 0.0, kl = 1.0;
   static std::vector<std::pair<double, double>> tiles;
   if (!loaded) {
     loaded = true;
     const char *file = getenv("MINS_WHEEL_FLOOR_FILE");
-    if (file != nullptr) {
+    live = getenv("MINS_WHEEL_FLOOR_TOPIC") != nullptr || getenv("MINS_WHEEL_FLOOR_BAG") != nullptr;
+    if (file != nullptr || live) {
       active = true;
       if (getenv("MINS_WHEEL_CARPET_SCALE") != nullptr) k = atof(getenv("MINS_WHEEL_CARPET_SCALE"));
       if (getenv("MINS_WHEEL_CARPET_X") != nullptr) f = atof(getenv("MINS_WHEEL_CARPET_X"));
       if (getenv("MINS_WHEEL_CARPET_DPHI") != nullptr) dp = atof(getenv("MINS_WHEEL_CARPET_DPHI")) * M_PI / 180.0;
       if (getenv("MINS_WHEEL_CARPET_LAT") != nullptr) kl = atof(getenv("MINS_WHEEL_CARPET_LAT"));
-      std::ifstream in(file);
+      std::ifstream in(file != nullptr && !live ? file : "");
       std::string line;
       while (std::getline(in, line)) {
         std::istringstream ss(line);
@@ -702,11 +711,18 @@ static bool wheel_on_carpet(double t, double &scale, double &noise_x, double &dp
         double a, b;
         if (ss >> kind >> a >> b && kind == "tile") tiles.push_back({a, b});
       }
+      if (live) PRINT4("[WHEEL-FLOOR] floor LIVE (%d decisions already received)\n", (int)g_floor_live.size());
       PRINT4("[WHEEL-FLOOR] %d tile intervals; on carpet: speed x %.4f, noise x %.2f, pitch %+.2f deg, sideways x %.3f\n", (int)tiles.size(), k, f, dp * 180.0 / M_PI, kl);
     }
   }
   scale = 1.0; noise_x = 1.0; dphi = 0.0; lat_k = 1.0;
   if (!active) return false;
+  if (live) {
+    auto it = g_floor_live.upper_bound(t);   // first decision AFTER t
+    if (it != g_floor_live.begin() && std::prev(it)->second) return false;   // last decision <= t = tile
+    scale = k; noise_x = f; dphi = dp; lat_k = kl;
+    return true;
+  }
   for (const auto &iv : tiles)
     if (t >= iv.first && t <= iv.second) return false;
   scale = k; noise_x = f; dphi = dp; lat_k = kl;
